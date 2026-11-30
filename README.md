@@ -12,6 +12,7 @@ you were trying to walk to. This plugin makes it disappear.
 * Their `Take` and `Examine` options are gone from the right click menu.
 * Left clicking the tile does what you meant instead of failing a pickup.
 * Your own drops, and your group's, are untouched.
+* Shared loot you are allowed to take can be kept visible, from a right click in game.
 
 Works on standard, ultimate, hardcore, group, hardcore group and unranked group ironman accounts.
 Group ironmen keep seeing their group's drops, since those are yours to take.
@@ -45,7 +46,22 @@ a new drop table needs no update here.
 | Remove the take options | on | Drops `Take` entries for loot you cannot pick up |
 | Remove examine too | on | Drops `Examine` for them as well |
 | Group drops are takeable | on | Treats group owned loot as yours |
+| Never hide these | Dawnbringer | Item names to leave visible whoever dropped them |
+| Hold shift to reveal | on | Suspends the filter while shift is held, and offers Never hide |
 | Filter on a normal account | off | Runs the filter on an unrestricted account, for testing |
+
+## Shared loot
+
+A little loot is dropped by another player and is still yours to take. The Dawnbringer in Theatre
+of Blood is the clearest case: a teammate picks it up, drops it for you, and the game records it as
+their drop even though you can use it. Ownership alone cannot tell that apart, so there is a list.
+
+Hold shift and nothing is hidden. Right click the item, choose **Never hide**, and it is on the
+list for good. You can also type names into the setting yourself, separated by commas. Spelling is
+forgiving about capitals, apostrophes, hyphens and spacing, and `*` matches anything, so
+`*bringer` works.
+
+Dawnbringer is on the list already.
 
 ## Worth knowing
 
@@ -59,8 +75,9 @@ as a quest requirement or a full inventory, is still shown.
 
 ## Security Guarantee
 
-The plugin does not click, walk, pick anything up, or create or invoke a menu option. It removes
-options the server would have refused and hides models you were never able to use. Every action is
-still yours. It makes no network requests and reads and writes no files.
+The plugin does not click, walk or pick anything up, and it never invokes a game action. It removes
+options the server would have refused, hides models you were never able to use, and adds one option
+of its own, Never hide, which does nothing but edit a setting. Every action is still yours. It makes
+no network requests and reads and writes no files.
 
 Licensed under BSD 2-Clause. See [LICENSE](LICENSE), and [NOTICE](NOTICE) for attribution.

@@ -63,11 +63,36 @@ public interface IronLootFilterConfig extends Config
 	}
 
 	@ConfigItem(
+		keyName = "excludedItems",
+		name = "Never hide these",
+		description = "Comma separated item names to leave visible whoever dropped them, for shared"
+			+ " loot such as the Dawnbringer. Capitals, apostrophes, hyphens and spacing are ignored,"
+			+ " and * matches anything",
+		position = 4
+	)
+	default String excludedItems()
+	{
+		return "Dawnbringer";
+	}
+
+	@ConfigItem(
+		keyName = "revealWithShift",
+		name = "Hold shift to reveal",
+		description = "While shift is held nothing is hidden, and right clicking blocked loot offers"
+			+ " a Never hide option that adds it to the list above",
+		position = 5
+	)
+	default boolean revealWithShift()
+	{
+		return true;
+	}
+
+	@ConfigItem(
 		keyName = "testOnNormalAccount",
 		name = "Filter on a normal account",
 		description = "Apply the ironman rules on an account that has no restrictions. Only useful for"
 			+ " checking the plugin works before taking it to an ironman",
-		position = 4
+		position = 6
 	)
 	default boolean testOnNormalAccount()
 	{

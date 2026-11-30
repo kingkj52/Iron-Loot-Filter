@@ -1,7 +1,11 @@
 package com.ironlootfilter;
 
 import com.google.inject.Provides;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import javax.inject.Inject;
 import net.runelite.api.*;
 import net.runelite.api.events.*;
@@ -12,21 +16,32 @@ import net.runelite.client.callback.RenderCallbackManager;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.game.ItemManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.util.Text;
 
 @PluginDescriptor(name = "Iron Loot Filter", description = "Hides ground loot your account cannot pick up. Covers every ironman type; group ironmen keep seeing their group's drops", tags = {"ironman", "iron", "uim", "hcim", "gim", "group", "ground", "items", "loot", "hide", "clutter"})
 public class IronLootFilterPlugin extends Plugin
 {
     private static final int ABSENT = 0, TAKEABLE = 1, BLOCKED = 2;
+    private static final int[] NO_IDS = new int[0];
 
     @Inject private Client client;
     @Inject private ClientThread clientThread;
+    @Inject private ConfigManager configManager;
     @Inject private IronLootFilterConfig config;
+    @Inject private ItemManager itemManager;
     @Inject private RenderCallbackManager renderCallbacks;
     /** Read from the render path, replaced wholesale on the client thread. */
     private volatile Rules rules = Rules.INACTIVE;
+    /** Sorted and never mutated in place, so the render path can read it off-thread. */
+    private volatile int[] excludedIds = NO_IDS;
+    private volatile boolean revealing;
     private volatile boolean stale = true;
+    /** Client thread only. Resolving a name reads the item cache, which the render path must not. */
+    private final Set<Integer> classified = new HashSet<>();
+    private Exclusions exclusions = Exclusions.NONE;
 
     /**
      * An ItemLayer is a TileObject rather than a Renderable, so it arrives through drawObject and
@@ -53,6 +68,7 @@ public class IronLootFilterPlugin extends Plugin
     {
         renderCallbacks.unregister(renderCallback);
         rules = Rules.INACTIVE;
+        revealing = false;
     }
 
     // Settings arrive on the Swing thread and a slider or a spammed checkbox can post several in a
@@ -69,19 +85,34 @@ public class IronLootFilterPlugin extends Plugin
     {
         stale = true;
     }
+    @Subscribe public void onItemSpawned(ItemSpawned event)
+    {
+        classify(event.getItem().getId());
+    }
     @Subscribe public void onClientTick(ClientTick event)
     {
         if (stale) apply();
+        Rules current = rules;
+        revealing = current.active && current.revealWithShift && client.isKeyPressed(KeyCode.KC_SHIFT);
     }
     @Subscribe public void onMenuEntryAdded(MenuEntryAdded event)
     {
         Rules current = rules;
-        if (!current.active || !current.hideMenuEntries) return;
+        if (!current.active) return;
         MenuEntry entry = event.getMenuEntry();
         MenuAction type = entry.getType();
         if (!isGroundItemAction(type)) return;
+        if (!isBlocked(entry.getParam0(), entry.getParam1(), entry.getIdentifier(), current)) return;
+        if (revealing)
+        {
+            // Examine is the one option a ground item always has exactly once, so the offer is
+            // attached there rather than repeated on every Take.
+            if (type == MenuAction.EXAMINE_ITEM_GROUND) offerExclusion(entry);
+            return;
+        }
+        if (!current.hideMenuEntries) return;
         if (type == MenuAction.EXAMINE_ITEM_GROUND && !current.hideExamine) return;
-        if (isBlocked(entry.getParam0(), entry.getParam1(), entry.getIdentifier(), current)) client.getMenu().removeMenuEntry(entry);
+        client.getMenu().removeMenuEntry(entry);
     }
 
     /** Client thread only. */
@@ -90,7 +121,74 @@ public class IronLootFilterPlugin extends Plugin
         stale = false;
         int accountType = client.getGameState() == GameState.LOGGED_IN ? client.getVarbitValue(VarbitID.IRONMAN) : Takeable.NORMAL_ACCOUNT;
         boolean active = Takeable.isRestricted(accountType) || config.testOnNormalAccount();
-        rules = active ? new Rules(true, config.hideModels(), config.hideMenuEntries(), config.hideExamine(), config.groupDropsTakeable()) : Rules.INACTIVE;
+        rules = active ? new Rules(true, config.hideModels(), config.hideMenuEntries(), config.hideExamine(), config.groupDropsTakeable(), config.revealWithShift()) : Rules.INACTIVE;
+
+        exclusions = Exclusions.parse(config.excludedItems());
+        classified.clear();
+        excludedIds = NO_IDS;
+        rescan();
+    }
+
+    /**
+     * Names are resolved once per item ID as it is seen, but an edited list has to catch up with
+     * what is already lying around, which only happens when the list changes or the scene does.
+     */
+    private void rescan()
+    {
+        if (exclusions.isEmpty() || client.getGameState() != GameState.LOGGED_IN) return;
+        WorldView view = client.getTopLevelWorldView(); if (view == null) return;
+        Scene scene = view.getScene(); if (scene == null) return;
+        for (Tile[][] plane : scene.getTiles())
+            for (Tile[] column : plane)
+                for (Tile tile : column)
+                {
+                    if (tile == null) continue;
+                    List<TileItem> items = tile.getGroundItems(); if (items == null) continue;
+                    for (int i = 0; i < items.size(); i++) classify(items.get(i).getId());
+                }
+    }
+
+    /** Client thread only. */
+    private void classify(int itemId)
+    {
+        if (exclusions.isEmpty() || !classified.add(itemId)) return;
+        ItemComposition composition = itemManager.getItemComposition(itemId);
+        if (composition != null && exclusions.matches(composition.getName())) exclude(itemId);
+    }
+
+    private void exclude(int itemId)
+    {
+        int[] current = excludedIds;
+        int at = Arrays.binarySearch(current, itemId);
+        if (at >= 0) return;
+        at = -at - 1;
+        int[] next = new int[current.length + 1];
+        System.arraycopy(current, 0, next, 0, at);
+        next[at] = itemId;
+        System.arraycopy(current, at, next, at + 1, current.length - at);
+        excludedIds = next;
+    }
+
+    private boolean isExcluded(int itemId)
+    { return Arrays.binarySearch(excludedIds, itemId) >= 0; }
+
+    private void offerExclusion(MenuEntry examine)
+    {
+        int itemId = examine.getIdentifier();
+        client.getMenu().createMenuEntry(0)
+            .setOption("Never hide")
+            .setTarget(examine.getTarget())
+            .setType(MenuAction.RUNELITE_LOW_PRIORITY)
+            .onClick(clicked -> addExclusion(itemId));
+    }
+
+    private void addExclusion(int itemId)
+    {
+        ItemComposition composition = itemManager.getItemComposition(itemId);
+        if (composition == null) return;
+        List<String> names = new ArrayList<>(Text.fromCSV(config.excludedItems()));
+        names.add(composition.getName());
+        configManager.setConfiguration(IronLootFilterConfig.GROUP, "excludedItems", Text.toCSV(names));
     }
 
     /**
@@ -101,16 +199,19 @@ public class IronLootFilterPlugin extends Plugin
     private boolean drawLayer(ItemLayer layer)
     {
         Rules current = rules;
-        if (!current.active || !current.hideModels) return true;
+        if (!current.active || !current.hideModels || revealing) return true;
         int bottom = verdict(layer.getBottom(), current), middle = verdict(layer.getMiddle(), current), top = verdict(layer.getTop(), current);
         if (bottom == TAKEABLE || middle == TAKEABLE || top == TAKEABLE) return true;
         return bottom != BLOCKED && middle != BLOCKED && top != BLOCKED;
     }
 
-    private static int verdict(Renderable renderable, Rules rules)
+    private int verdict(Renderable renderable, Rules rules)
     {
         if (!(renderable instanceof TileItem)) return ABSENT;
-        return Takeable.canTake(true, ((TileItem) renderable).getOwnership(), rules.groupDropsTakeable) ? TAKEABLE : BLOCKED;
+        TileItem item = (TileItem) renderable;
+        // An excluded item counts as takeable, which keeps the whole pile drawn around it.
+        if (isExcluded(item.getId())) return TAKEABLE;
+        return Takeable.canTake(true, item.getOwnership(), rules.groupDropsTakeable) ? TAKEABLE : BLOCKED;
     }
 
     /**
@@ -119,6 +220,7 @@ public class IronLootFilterPlugin extends Plugin
      */
     private boolean isBlocked(int sceneX, int sceneY, int itemId, Rules current)
     {
+        if (isExcluded(itemId)) return false;
         WorldView view = client.getTopLevelWorldView(); if (view == null) return false;
         Scene scene = view.getScene(); if (scene == null) return false;
         Tile[][][] tiles = scene.getTiles();
@@ -154,12 +256,12 @@ public class IronLootFilterPlugin extends Plugin
         }
     }
 
-    /** One snapshot so the render path reads a consistent set rather than five separate fields. */
+    /** One snapshot so the render path reads a consistent set rather than six separate fields. */
     private static final class Rules
     {
-        static final Rules INACTIVE = new Rules(false, false, false, false, false);
-        final boolean active, hideModels, hideMenuEntries, hideExamine, groupDropsTakeable;
-        Rules(boolean active, boolean hideModels, boolean hideMenuEntries, boolean hideExamine, boolean groupDropsTakeable)
-        { this.active = active; this.hideModels = hideModels; this.hideMenuEntries = hideMenuEntries; this.hideExamine = hideExamine; this.groupDropsTakeable = groupDropsTakeable; }
+        static final Rules INACTIVE = new Rules(false, false, false, false, false, false);
+        final boolean active, hideModels, hideMenuEntries, hideExamine, groupDropsTakeable, revealWithShift;
+        Rules(boolean active, boolean hideModels, boolean hideMenuEntries, boolean hideExamine, boolean groupDropsTakeable, boolean revealWithShift)
+        { this.active = active; this.hideModels = hideModels; this.hideMenuEntries = hideMenuEntries; this.hideExamine = hideExamine; this.groupDropsTakeable = groupDropsTakeable; this.revealWithShift = revealWithShift; }
     }
 }

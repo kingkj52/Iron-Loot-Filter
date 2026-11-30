@@ -24,7 +24,7 @@ public class ComplianceTest
         {
             for (Path file : files) sources.add(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
         }
-        assertTrue("no sources found", sources.size() >= 3);
+        assertTrue("no sources found", sources.size() >= 4);
     }
 
     private static void absent(String... fragments)
@@ -46,6 +46,8 @@ public class ComplianceTest
     @Test public void startsNoThreads()
     { absent("new Thread", "Executors.", "ScheduledExecutorService", "ForkJoin"); }
 
+    // The plugin does add one menu entry, the Never hide offer, but it is RUNELITE typed and only
+    // edits a setting. What it must never do is drive a real game action.
     @Test public void neverActsForThePlayer()
-    { absent("invokeMenuAction", "menuAction(", "createMenuEntry", "java.awt.Robot", "dispatchEvent"); }
+    { absent("invokeMenuAction", "menuAction(", "java.awt.Robot", "dispatchEvent", "KeyEvent("); }
 }
