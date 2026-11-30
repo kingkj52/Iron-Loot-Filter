@@ -17,8 +17,10 @@ import net.runelite.client.config.ConfigManager;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.game.ItemManager;
+import net.runelite.client.input.KeyManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.util.HotkeyListener;
 import net.runelite.client.util.Text;
 
 @PluginDescriptor(name = "Iron Loot Filter", description = "Hides ground loot your account cannot pick up. Covers every ironman type; group ironmen keep seeing their group's drops", tags = {"ironman", "iron", "uim", "hcim", "gim", "group", "ground", "items", "loot", "hide", "clutter"})
@@ -32,6 +34,7 @@ public class IronLootFilterPlugin extends Plugin
     @Inject private ConfigManager configManager;
     @Inject private IronLootFilterConfig config;
     @Inject private ItemManager itemManager;
+    @Inject private KeyManager keyManager;
     @Inject private RenderCallbackManager renderCallbacks;
     /** Read from the render path, replaced wholesale on the client thread. */
     private volatile Rules rules = Rules.INACTIVE;
@@ -42,6 +45,17 @@ public class IronLootFilterPlugin extends Plugin
     /** Client thread only. Resolving a name reads the item cache, which the render path must not. */
     private final Set<Integer> classified = new HashSet<>();
     private Exclusions exclusions = Exclusions.NONE;
+
+    /**
+     * Unbound by default. Someone who has not asked for this should never have hidden loot appear
+     * under their cursor because they happened to hold a key.
+     */
+    private final HotkeyListener revealListener = new HotkeyListener(() -> config.revealKey())
+    {
+        @Override public void hotkeyPressed() { revealing = true; }
+        @Override public void hotkeyReleased() { revealing = false; }
+        @Override public void focusLost() { super.focusLost(); revealing = false; }
+    };
 
     /**
      * An ItemLayer is a TileObject rather than a Renderable, so it arrives through drawObject and
@@ -62,11 +76,13 @@ public class IronLootFilterPlugin extends Plugin
     {
         stale = true;
         renderCallbacks.register(renderCallback);
+        keyManager.registerKeyListener(revealListener);
         clientThread.invoke(this::apply);
     }
     @Override protected void shutDown()
     {
         renderCallbacks.unregister(renderCallback);
+        keyManager.unregisterKeyListener(revealListener);
         rules = Rules.INACTIVE;
         revealing = false;
     }
@@ -92,8 +108,6 @@ public class IronLootFilterPlugin extends Plugin
     @Subscribe public void onClientTick(ClientTick event)
     {
         if (stale) apply();
-        Rules current = rules;
-        revealing = current.active && current.revealWithShift && client.isKeyPressed(KeyCode.KC_SHIFT);
     }
     @Subscribe public void onMenuEntryAdded(MenuEntryAdded event)
     {
@@ -102,15 +116,16 @@ public class IronLootFilterPlugin extends Plugin
         MenuEntry entry = event.getMenuEntry();
         MenuAction type = entry.getType();
         if (!isGroundItemAction(type)) return;
-        if (!isBlocked(entry.getParam0(), entry.getParam1(), entry.getIdentifier(), current)) return;
+        int itemId = entry.getIdentifier();
+        if (!ownershipBlocked(entry.getParam0(), entry.getParam1(), itemId, current)) return;
         if (revealing)
         {
             // Examine is the one option a ground item always has exactly once, so the offer is
             // attached there rather than repeated on every Take.
-            if (type == MenuAction.EXAMINE_ITEM_GROUND) offerExclusion(entry);
+            if (type == MenuAction.EXAMINE_ITEM_GROUND) offerListChange(entry, itemId);
             return;
         }
-        if (!current.hideMenuEntries) return;
+        if (isExcluded(itemId) || !current.hideMenuEntries) return;
         if (type == MenuAction.EXAMINE_ITEM_GROUND && !current.hideExamine) return;
         client.getMenu().removeMenuEntry(entry);
     }
@@ -121,7 +136,7 @@ public class IronLootFilterPlugin extends Plugin
         stale = false;
         int accountType = client.getGameState() == GameState.LOGGED_IN ? client.getVarbitValue(VarbitID.IRONMAN) : Takeable.NORMAL_ACCOUNT;
         boolean active = Takeable.isRestricted(accountType) || config.testOnNormalAccount();
-        rules = active ? new Rules(true, config.hideModels(), config.hideMenuEntries(), config.hideExamine(), config.groupDropsTakeable(), config.revealWithShift()) : Rules.INACTIVE;
+        rules = active ? new Rules(true, config.hideModels(), config.hideMenuEntries(), config.hideExamine(), config.groupDropsTakeable()) : Rules.INACTIVE;
 
         exclusions = Exclusions.parse(config.excludedItems());
         classified.clear();
@@ -172,22 +187,32 @@ public class IronLootFilterPlugin extends Plugin
     private boolean isExcluded(int itemId)
     { return Arrays.binarySearch(excludedIds, itemId) >= 0; }
 
-    private void offerExclusion(MenuEntry examine)
+    private void offerListChange(MenuEntry examine, int itemId)
     {
-        int itemId = examine.getIdentifier();
+        boolean listed = isExcluded(itemId);
         client.getMenu().createMenuEntry(0)
-            .setOption("Never hide")
+            .setOption(listed ? "Rehide" : "Never hide")
             .setTarget(examine.getTarget())
             .setType(MenuAction.RUNELITE_LOW_PRIORITY)
-            .onClick(clicked -> addExclusion(itemId));
+            .onClick(clicked -> editList(itemId, !listed));
     }
 
-    private void addExclusion(int itemId)
+    private void editList(int itemId, boolean add)
     {
         ItemComposition composition = itemManager.getItemComposition(itemId);
         if (composition == null) return;
-        List<String> names = new ArrayList<>(Text.fromCSV(config.excludedItems()));
-        names.add(composition.getName());
+        String name = composition.getName();
+        String current = config.excludedItems();
+        List<String> names;
+        if (add)
+        {
+            names = new ArrayList<>(Text.fromCSV(current == null ? "" : current));
+            names.add(name);
+        }
+        else
+        {
+            names = Exclusions.without(current, name);
+        }
         configManager.setConfiguration(IronLootFilterConfig.GROUP, "excludedItems", Text.toCSV(names));
     }
 
@@ -209,18 +234,18 @@ public class IronLootFilterPlugin extends Plugin
     {
         if (!(renderable instanceof TileItem)) return ABSENT;
         TileItem item = (TileItem) renderable;
-        // An excluded item counts as takeable, which keeps the whole pile drawn around it.
+        // A listed item counts as takeable, which keeps the whole pile drawn around it.
         if (isExcluded(item.getId())) return TAKEABLE;
         return Takeable.canTake(true, item.getOwnership(), rules.groupDropsTakeable) ? TAKEABLE : BLOCKED;
     }
 
     /**
+     * Ownership only, so the caller can tell a listed item apart from one that was never blocked.
      * A menu entry carries the item ID but not the stack, so a tile holding two stacks of one ID
-     * under different owners cannot be told apart. The entry is kept in that case.
+     * under different owners cannot be told apart. Such an entry counts as takeable.
      */
-    private boolean isBlocked(int sceneX, int sceneY, int itemId, Rules current)
+    private boolean ownershipBlocked(int sceneX, int sceneY, int itemId, Rules current)
     {
-        if (isExcluded(itemId)) return false;
         WorldView view = client.getTopLevelWorldView(); if (view == null) return false;
         Scene scene = view.getScene(); if (scene == null) return false;
         Tile[][][] tiles = scene.getTiles();
@@ -256,12 +281,12 @@ public class IronLootFilterPlugin extends Plugin
         }
     }
 
-    /** One snapshot so the render path reads a consistent set rather than six separate fields. */
+    /** One snapshot so the render path reads a consistent set rather than five separate fields. */
     private static final class Rules
     {
-        static final Rules INACTIVE = new Rules(false, false, false, false, false, false);
-        final boolean active, hideModels, hideMenuEntries, hideExamine, groupDropsTakeable, revealWithShift;
-        Rules(boolean active, boolean hideModels, boolean hideMenuEntries, boolean hideExamine, boolean groupDropsTakeable, boolean revealWithShift)
-        { this.active = active; this.hideModels = hideModels; this.hideMenuEntries = hideMenuEntries; this.hideExamine = hideExamine; this.groupDropsTakeable = groupDropsTakeable; this.revealWithShift = revealWithShift; }
+        static final Rules INACTIVE = new Rules(false, false, false, false, false);
+        final boolean active, hideModels, hideMenuEntries, hideExamine, groupDropsTakeable;
+        Rules(boolean active, boolean hideModels, boolean hideMenuEntries, boolean hideExamine, boolean groupDropsTakeable)
+        { this.active = active; this.hideModels = hideModels; this.hideMenuEntries = hideMenuEntries; this.hideExamine = hideExamine; this.groupDropsTakeable = groupDropsTakeable; }
     }
 }

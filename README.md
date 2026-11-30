@@ -12,7 +12,7 @@ you were trying to walk to. This plugin makes it disappear.
 * Their `Take` and `Examine` options are gone from the right click menu.
 * Left clicking the tile does what you meant instead of failing a pickup.
 * Your own drops, and your group's, are untouched.
-* Shared loot you are allowed to take can be kept visible, from a right click in game.
+* Shared loot you are allowed to take can be kept visible, by name or from a right click.
 
 Works on standard, ultimate, hardcore, group, hardcore group and unranked group ironman accounts.
 Group ironmen keep seeing their group's drops, since those are yours to take.
@@ -47,7 +47,7 @@ a new drop table needs no update here.
 | Remove examine too | on | Drops `Examine` for them as well |
 | Group drops are takeable | on | Treats group owned loot as yours |
 | Never hide these | Dawnbringer | Item names to leave visible whoever dropped them |
-| Hold shift to reveal | on | Suspends the filter while shift is held, and offers Never hide |
+| Hold to reveal | unbound | A key that turns the filter off while held, and offers Never hide or Rehide |
 | Filter on a normal account | off | Runs the filter on an unrestricted account, for testing |
 
 ## Shared loot
@@ -56,12 +56,14 @@ A little loot is dropped by another player and is still yours to take. The Dawnb
 of Blood is the clearest case: a teammate picks it up, drops it for you, and the game records it as
 their drop even though you can use it. Ownership alone cannot tell that apart, so there is a list.
 
-Hold shift and nothing is hidden. Right click the item, choose **Never hide**, and it is on the
-list for good. You can also type names into the setting yourself, separated by commas. Spelling is
-forgiving about capitals, apostrophes, hyphens and spacing, and `*` matches anything, so
-`*bringer` works.
+Type names into **Never hide these**, separated by commas. Spelling is forgiving about capitals,
+apostrophes, hyphens and spacing, and `*` matches anything, so `*bringer` works. Dawnbringer is on
+the list already.
 
-Dawnbringer is on the list already.
+If you would rather do it in game, bind a key under **Hold to reveal**. While that key is held the
+filter is off completely, so hidden piles come back and can be clicked. Right click one and choose
+**Never hide** to add it, or **Rehide** to take something off the list again. The key is unbound
+out of the box, and while it is unbound neither option appears.
 
 ## Worth knowing
 

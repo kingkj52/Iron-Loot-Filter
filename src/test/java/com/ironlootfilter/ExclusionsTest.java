@@ -1,5 +1,9 @@
 package com.ironlootfilter;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import org.junit.Test;
@@ -51,6 +55,27 @@ public class ExclusionsTest
         assertFalse(padded.isEmpty());
         assertTrue(padded.matches("Dawnbringer"));
         assertFalse(padded.matches("Coins"));
+    }
+
+    @Test public void withoutDropsEveryEntryThatCoversTheItem()
+    {
+        List<String> kept = Exclusions.without("Dawnbringer, Dragon bones", "Dawnbringer");
+        assertEquals(Collections.singletonList("Dragon bones"), kept);
+        assertFalse(Exclusions.parse(String.join(",", kept)).matches("Dawnbringer"));
+    }
+
+    @Test public void withoutDropsAWildcardThatWouldKeepTheItemVisible()
+    {
+        // Leaving "*bringer" behind would mean asking to rehide it and watching it stay.
+        List<String> kept = Exclusions.without("*bringer, Coins", "Dawnbringer");
+        assertEquals(Collections.singletonList("Coins"), kept);
+    }
+
+    @Test public void withoutLeavesAnUnrelatedListAlone()
+    {
+        assertEquals(Arrays.asList("Coins", "Dragon bones"),
+            Exclusions.without("Coins, Dragon bones", "Dawnbringer"));
+        assertTrue(Exclusions.without(null, "Dawnbringer").isEmpty());
     }
 
     @Test public void aPunctuationOnlyEntryNeverMatches()

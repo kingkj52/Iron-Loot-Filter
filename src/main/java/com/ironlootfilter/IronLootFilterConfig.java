@@ -3,6 +3,7 @@ package com.ironlootfilter;
 import net.runelite.client.config.Config;
 import net.runelite.client.config.ConfigGroup;
 import net.runelite.client.config.ConfigItem;
+import net.runelite.client.config.Keybind;
 
 /**
  * Display preferences, stored by RuneLite so they survive a restart.
@@ -67,7 +68,7 @@ public interface IronLootFilterConfig extends Config
 		name = "Never hide these",
 		description = "Comma separated item names to leave visible whoever dropped them, for shared"
 			+ " loot such as the Dawnbringer. Capitals, apostrophes, hyphens and spacing are ignored,"
-			+ " and * matches anything",
+			+ " and * matches anything. Rehide removes every entry that matches the item",
 		position = 4
 	)
 	default String excludedItems()
@@ -76,15 +77,16 @@ public interface IronLootFilterConfig extends Config
 	}
 
 	@ConfigItem(
-		keyName = "revealWithShift",
-		name = "Hold shift to reveal",
-		description = "While shift is held nothing is hidden, and right clicking blocked loot offers"
-			+ " a Never hide option that adds it to the list above",
+		keyName = "revealKey",
+		name = "Hold to reveal",
+		description = "A key to hold to turn the filter off while it is down. Right clicking loot"
+			+ " while it is held offers Never hide, or Rehide for anything already on the list."
+			+ " Unbound by default, which also means no extra right click options",
 		position = 5
 	)
-	default boolean revealWithShift()
+	default Keybind revealKey()
 	{
-		return true;
+		return Keybind.NOT_SET;
 	}
 
 	@ConfigItem(

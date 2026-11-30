@@ -37,6 +37,21 @@ final class Exclusions
     boolean isEmpty()
     { return patterns.isEmpty(); }
 
+    /**
+     * The entries of csv that do not cover itemName. Every matching entry goes, wildcards
+     * included, because leaving one behind would mean asking to rehide something and watching it
+     * stay visible.
+     */
+    static List<String> without(String csv, String itemName)
+    {
+        List<String> kept = new ArrayList<>();
+        for (String entry : Text.fromCSV(csv == null ? "" : csv))
+        {
+            if (!parse(entry).matches(itemName)) kept.add(entry);
+        }
+        return kept;
+    }
+
     boolean matches(String itemName)
     {
         if (itemName == null) return false;
